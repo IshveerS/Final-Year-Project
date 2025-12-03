@@ -1,6 +1,8 @@
 # Breast Cancer Diagnosis App (BC-SLS)
 
-Ishveer Singh's FYP GUI app to load a breast-cancer dataset, train multiple ML algorithms, view results and charts, and export reports.
+Final Year Project (FYP) — Ishveer Singh
+
+This repository contains the Final Year Project (FYP) desktop application for breast cancer diagnosis research. The app provides a simple GUI to load a breast-cancer dataset, preprocess data, train and tune multiple machine learning algorithms, visualize evaluation metrics (confusion matrix, ROC/AUC), and export reports and trained models for reproducibility. The goal is to explore model performance and interpretability for the breast cancer classification task and produce reproducible artifacts for evaluation and the final report.
 
 Features added in this workspace:
 
