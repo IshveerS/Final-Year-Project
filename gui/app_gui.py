@@ -12,7 +12,7 @@ import matplotlib
 matplotlib.use('TkAgg')
 from matplotlib.figure import Figure
 from matplotlib.backends.backend_tkagg import FigureCanvasTkAgg
-from sklearn.metrics import confusion_matrix, roc_curve, auc
+from sklearn.metrics import confusion_matrix, roc_curve, auc, classification_report
 from matplotlib.backends.backend_pdf import PdfPages
 import numpy as np
 import joblib
@@ -383,7 +383,7 @@ class BreastCancerApp:
 
             metrics['AUC'] = roc_auc if roc_auc is not None else 0.0
             self.metrics_by_algo[algo] = metrics
-            self.reports_by_algo[algo] = {'model': model, 'report': report, 'confusion': confusion_matrix(y_test, y_pred), 'y_test': y_test, 'y_score': y_score}
+            self.reports_by_algo[algo] = {'model': model, 'report': report, 'confusion': confusion_matrix(y_test, y_pred), 'y_test': y_test, 'y_pred': y_pred, 'y_score': y_score}
 
             # log experiment for training run
             try:
@@ -441,7 +441,231 @@ class BreastCancerApp:
             return
         item = self.metrics_table.item(sel[0])
         algo = item['values'][0]
-        self.show_algo_details(algo)
+        self.show_classification_report_dialog(algo)
+
+    def show_classification_report_dialog(self, algo_name: str):
+        """Display detailed classification report dialog as per wireframe 4.3.7"""
+        info = self.reports_by_algo.get(algo_name)
+        if info is None:
+            messagebox.showerror('Error', f'No report available for {algo_name}')
+            return
+        
+        metrics = self.metrics_by_algo.get(algo_name, {})
+        report_dict = info.get('report', {})
+        y_test = info.get('y_test')
+        y_pred = info.get('y_pred')
+        
+        if y_test is None or y_pred is None:
+            messagebox.showerror('Error', 'Test data not available')
+            return
+        
+        # Generate sklearn classification report
+        try:
+            clf_report = classification_report(y_test, y_pred, output_dict=True, zero_division=0)
+        except Exception as e:
+            messagebox.showerror('Error', f'Could not generate report: {e}')
+            return
+        
+        # Create dialog
+        top = tk.Toplevel(self.window)
+        top.title(f'Classification Report - {algo_name}')
+        top.geometry('700x750')
+        top.resizable(True, True)
+        
+        # Main scrollable frame
+        canvas = tk.Canvas(top)
+        scrollbar = ttk.Scrollbar(top, orient="vertical", command=canvas.yview)
+        scrollable_frame = ttk.Frame(canvas)
+        
+        scrollable_frame.bind(
+            "<Configure>",
+            lambda e: canvas.configure(scrollregion=canvas.bbox("all"))
+        )
+        
+        canvas.create_window((0, 0), window=scrollable_frame, anchor="nw")
+        canvas.configure(yscrollcommand=scrollbar.set)
+        
+        # Algorithm Details Section
+        details_frame = ttk.LabelFrame(scrollable_frame, text="Algorithm Details", padding=10)
+        details_frame.pack(fill='x', padx=10, pady=5)
+        
+        dataset_name = os.path.basename(getattr(self, 'dataset_path', 'Unknown'))
+        training_date = datetime.now().strftime('%Y-%m-%d %H:%M:%S')
+        n_samples = report_dict.get('n_samples', 'N/A')
+        n_features = report_dict.get('n_features', 'N/A')
+        n_test = len(y_test)
+        n_train = n_samples - n_test if isinstance(n_samples, int) else 'N/A'
+        
+        # Get unique classes
+        unique_classes = sorted(set(list(y_test) + list(y_pred)))
+        class_labels = ', '.join(str(c) for c in unique_classes)
+        
+        details_text = f"""Algorithm: {algo_name}
+Dataset: {dataset_name}
+Training Date: {training_date}
+
+Samples (Train/Test): {n_train} / {n_test}
+Features: {n_features}
+Classes: {len(unique_classes)} ({class_labels})"""
+        
+        ttk.Label(details_frame, text=details_text, justify='left', font=('Courier', 9)).pack(anchor='w')
+        
+        # Per-Class Metrics Section
+        per_class_frame = ttk.LabelFrame(scrollable_frame, text="Per-Class Metrics", padding=10)
+        per_class_frame.pack(fill='x', padx=10, pady=5)
+        
+        # Create table for per-class metrics
+        metrics_tree = ttk.Treeview(per_class_frame, columns=('Class', 'Precision', 'Recall', 'F1-Score', 'Support'), 
+                                    show='headings', height=len(unique_classes))
+        metrics_tree.heading('Class', text='Class')
+        metrics_tree.heading('Precision', text='Precision')
+        metrics_tree.heading('Recall', text='Recall')
+        metrics_tree.heading('F1-Score', text='F1-Score')
+        metrics_tree.heading('Support', text='Support')
+        
+        metrics_tree.column('Class', width=80, anchor='center')
+        metrics_tree.column('Precision', width=100, anchor='center')
+        metrics_tree.column('Recall', width=100, anchor='center')
+        metrics_tree.column('F1-Score', width=100, anchor='center')
+        metrics_tree.column('Support', width=80, anchor='center')
+        
+        # Add per-class data
+        for class_label in unique_classes:
+            class_key = str(class_label)
+            if class_key in clf_report:
+                class_data = clf_report[class_key]
+                metrics_tree.insert('', 'end', values=(
+                    class_label,
+                    f"{class_data.get('precision', 0):.4f}",
+                    f"{class_data.get('recall', 0):.4f}",
+                    f"{class_data.get('f1-score', 0):.4f}",
+                    int(class_data.get('support', 0))
+                ))
+        
+        metrics_tree.pack(fill='x', pady=5)
+        
+        # Overall Metrics Section
+        overall_frame = ttk.LabelFrame(scrollable_frame, text="Overall Metrics", padding=10)
+        overall_frame.pack(fill='x', padx=10, pady=5)
+        
+        accuracy = metrics.get('Accuracy', 0)
+        n_correct = int(accuracy * n_test) if isinstance(n_test, int) else 'N/A'
+        
+        macro_avg = clf_report.get('macro avg', {})
+        weighted_avg = clf_report.get('weighted avg', {})
+        
+        overall_text = f"""Accuracy:          {accuracy:.4f}  ({n_correct}/{n_test} correct)
+
+Macro Average:
+  Precision:       {macro_avg.get('precision', 0):.4f}
+  Recall:          {macro_avg.get('recall', 0):.4f}
+  F1-Score:        {macro_avg.get('f1-score', 0):.4f}
+
+Weighted Average:
+  Precision:       {weighted_avg.get('precision', 0):.4f}
+  Recall:          {weighted_avg.get('recall', 0):.4f}
+  F1-Score:        {weighted_avg.get('f1-score', 0):.4f}"""
+        
+        ttk.Label(overall_frame, text=overall_text, justify='left', font=('Courier', 9)).pack(anchor='w')
+        
+        # Training Parameters Section
+        params_frame = ttk.LabelFrame(scrollable_frame, text="Training Parameters", padding=10)
+        params_frame.pack(fill='x', padx=10, pady=5)
+        
+        feature_selection = self.preprocess_options.get('feature_selection')
+        fs_text = f"SelectKBest (k={feature_selection.get('k')})" if feature_selection else "None"
+        impute_strategy = self.preprocess_options.get('impute', 'raise')
+        
+        params_text = f"""Test Size: 0.20 (20%)
+Random State: 42
+Preprocessing: StandardScaler
+Feature Selection: {fs_text}
+Missing Value Strategy: {impute_strategy}"""
+        
+        ttk.Label(params_frame, text=params_text, justify='left', font=('Courier', 9)).pack(anchor='w')
+        
+        # Button frame
+        button_frame = ttk.Frame(scrollable_frame)
+        button_frame.pack(fill='x', padx=10, pady=10)
+        
+        def export_text_report():
+            path = filedialog.asksaveasfilename(
+                defaultextension='.txt',
+                filetypes=[('Text File', '*.txt')],
+                initialfile=f'{algo_name}_report_{datetime.now().strftime("%Y%m%d_%H%M%S")}.txt'
+            )
+            if not path:
+                return
+            
+            try:
+                with open(path, 'w') as f:
+                    f.write(f"Classification Report - {algo_name}\n")
+                    f.write(f"Generated: {training_date}\n\n")
+                    f.write("=== Algorithm Details ===\n")
+                    f.write(f"Algorithm: {algo_name}\n")
+                    f.write(f"Dataset: {dataset_name}\n")
+                    f.write(f"Samples: {n_train} (train), {n_test} (test)\n")
+                    f.write(f"Features: {n_features}\n")
+                    f.write(f"Classes: {len(unique_classes)} ({class_labels})\n\n")
+                    
+                    f.write("=== Per-Class Metrics ===\n")
+                    f.write(f"{'Class':<10}{'Precision':<12}{'Recall':<12}{'F1-Score':<12}{'Support':<10}\n")
+                    for class_label in unique_classes:
+                        class_key = str(class_label)
+                        if class_key in clf_report:
+                            cd = clf_report[class_key]
+                            f.write(f"{str(class_label):<10}{cd.get('precision', 0):<12.4f}{cd.get('recall', 0):<12.4f}")
+                            f.write(f"{cd.get('f1-score', 0):<12.4f}{int(cd.get('support', 0)):<10}\n")
+                    
+                    f.write("\n=== Overall Metrics ===\n")
+                    f.write(f"Accuracy: {accuracy:.4f} ({n_correct}/{n_test})\n\n")
+                    f.write("Macro Average:\n")
+                    f.write(f"  Precision: {macro_avg.get('precision', 0):.4f}\n")
+                    f.write(f"  Recall: {macro_avg.get('recall', 0):.4f}\n")
+                    f.write(f"  F1-Score: {macro_avg.get('f1-score', 0):.4f}\n\n")
+                    f.write("Weighted Average:\n")
+                    f.write(f"  Precision: {weighted_avg.get('precision', 0):.4f}\n")
+                    f.write(f"  Recall: {weighted_avg.get('recall', 0):.4f}\n")
+                    f.write(f"  F1-Score: {weighted_avg.get('f1-score', 0):.4f}\n\n")
+                    
+                    f.write("=== Training Parameters ===\n")
+                    f.write(f"Test Size: 0.20\n")
+                    f.write(f"Random State: 42\n")
+                    f.write(f"Preprocessing: StandardScaler\n")
+                    f.write(f"Feature Selection: {fs_text}\n")
+                    f.write(f"Missing Value Strategy: {impute_strategy}\n")
+                
+                messagebox.showinfo('Exported', f'Report saved to {path}')
+            except Exception as e:
+                messagebox.showerror('Error', f'Could not export report: {e}')
+        
+        def show_charts():
+            """Show the confusion matrix and ROC curve visualization"""
+            top.destroy()
+            self.show_algo_details(algo_name)
+        
+        ttk.Button(button_frame, text='OK', command=top.destroy).pack(side='left', padx=5)
+        ttk.Button(button_frame, text='Export', command=export_text_report).pack(side='left', padx=5)
+        ttk.Button(button_frame, text='View Charts', command=show_charts).pack(side='left', padx=5)
+        
+        # Pack canvas and scrollbar
+        canvas.pack(side="left", fill="both", expand=True)
+        scrollbar.pack(side="right", fill="y")
+        
+        # Bind mousewheel
+        def _on_mousewheel(event):
+            canvas.yview_scroll(int(-1*(event.delta/120)), "units")
+        canvas.bind_all("<MouseWheel>", _on_mousewheel)
+        
+        # Cleanup binding on close
+        def on_close():
+            canvas.unbind_all("<MouseWheel>")
+            top.destroy()
+        
+        top.protocol("WM_DELETE_WINDOW", on_close)
+        
+        # Bind Escape key
+        top.bind('<Escape>', lambda e: on_close())
 
     def show_algo_details(self, algo_name: str):
         # Open a separate dialog showing confusion matrix and ROC curve for the algorithm
